@@ -1,6 +1,6 @@
-import { createServer } from 'node:http'
 import { readFile } from 'node:fs/promises'
 import { extname, join, normalize } from 'node:path'
+import { mustSignIn } from './auth.js'
 import { HttpError } from './errors.js'
 import { act, quickAnswer, resumeCourse, startCourse, summary, view } from './tutor.js'
 
@@ -10,15 +10,22 @@ const MAX_BODY = 100_000
 async function readBody(req) {
   // Requiring JSON also stops other websites posting to this server from a browser.
   if (!req.headers['content-type']?.startsWith('application/json')) throw new HttpError(415, 'Send JSON.')
+  const tooLong = () => new HttpError(413, 'That’s too long. Shorten it and try again.')
+  if (Number(req.headers['content-length']) > MAX_BODY) throw tooLong()
+  if ('body' in req) return parsed(() => req.body) // Vercel has already read it
   const chunks = []
   let size = 0
   for await (const chunk of req) {
     size += chunk.length
-    if (size > MAX_BODY) throw new HttpError(413, 'That’s too long. Shorten it and try again.')
+    if (size > MAX_BODY) throw tooLong()
     chunks.push(chunk)
   }
+  return parsed(() => JSON.parse(Buffer.concat(chunks).toString('utf8')))
+}
+
+function parsed(read) {
   try {
-    const body = JSON.parse(Buffer.concat(chunks).toString('utf8'))
+    const body = read()
     if (body && typeof body === 'object') return body
   } catch {}
   throw new HttpError(400, 'Send JSON.')
@@ -31,10 +38,35 @@ function text(value, label, max) {
   return t
 }
 
-export function createApp({ ask, store, dist, vite }) {
+/**
+ * The request handler, shared by the local server and Vercel.
+ * auth and limits are for the hosted app; without them everything belongs to the one person at this computer.
+ */
+export function createHandler({ ask, storeFor, auth, limits, page }) {
   const busy = new Set()
 
-  async function api(method, [resource, id, action], req) {
+  const askAs = (user) =>
+    limits
+      ? async (task, schema) => {
+          await limits.spend(user.id)
+          try {
+            return await ask(task, schema)
+          } catch (e) {
+            await limits.giveBack(user.id)
+            throw e
+          }
+        }
+      : ask
+
+  async function me(user) {
+    if (!auth) return { login: false }
+    if (!user) return { login: true, user: null }
+    return { login: true, user: { name: user.name, email: user.email }, used: await limits.used(user.id), limit: limits.daily }
+  }
+
+  async function api(method, [resource, id, action], req, user) {
+    const store = storeFor(user)
+    const ask = askAs(user)
     if (resource === 'courses' && !id) {
       if (method === 'GET') return (await store.list()).map(summary)
       if (method === 'POST') {
@@ -57,44 +89,66 @@ export function createApp({ ask, store, dist, vite }) {
     }
     if (resource === 'courses' && action === 'actions' && method === 'POST') {
       const b = await readBody(req)
-      if (b.type === 'answer') b.text = text(b.text, 'Your answer', 20_000)
+      if (b.type === 'answer') b.text = text(b.text, 'Your answer', 5_000)
       if (busy.has(id)) throw new HttpError(409, 'Claude is still working on the last step.')
       busy.add(id)
       try {
-        return view(await store.save(await act(ask, await store.get(id), b)))
+        const current = await store.get(id)
+        const next = await act(ask, current, b)
+        return view(await store.save({ ...next, updatedAt: current.updatedAt }))
       } finally {
         busy.delete(id)
       }
     }
     if (resource === 'quick' && method === 'POST') return { answer: await quickAnswer(ask, text((await readBody(req)).topic, 'The topic', 300)) }
-    if (resource === 'resume' && method === 'POST') return view(await store.save(await resumeCourse(ask, text((await readBody(req)).text, 'The saved state', 50_000))))
+    if (resource === 'resume' && method === 'POST') return view(await store.save(await resumeCourse(ask, text((await readBody(req)).text, 'The saved state', 20_000))))
     throw new HttpError(404, 'Not found.')
   }
 
-  async function serveStatic(pathname, res) {
-    const path = normalize(join(dist, pathname))
-    const target = path.startsWith(dist) && extname(path) ? path : join(dist, 'index.html')
-    try {
-      const body = await readFile(target)
-      res.writeHead(200, { 'content-type': TYPES[extname(target)] ?? 'application/octet-stream' }).end(body)
-    } catch {
-      res.writeHead(404, { 'content-type': 'text/plain' }).end('Not found. Run "npm run build" first.')
+  async function route(req, res) {
+    const { pathname, searchParams } = new URL(req.url, 'http://localhost')
+    if (!pathname.startsWith('/api/')) return page(req, res, decodeURIComponent(pathname))
+    const path = pathname.slice(5).split('/')
+    const at = `${req.method} ${path.join('/')}`
+    if (auth && at === 'GET auth/login') return auth.login(req, res)
+    if (auth && at === 'GET auth/callback') return auth.callback(req, res, searchParams)
+
+    const send = (body, headers) =>
+      res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store', ...headers }).end(JSON.stringify(body))
+    if (auth && at === 'POST auth/logout') {
+      await readBody(req)
+      return send({ user: null }, auth.signOutHeader())
     }
+    const user = auth ? await auth.user(req) : null
+    if (at === 'GET me') return send(await me(user))
+    if (auth && !user) throw mustSignIn()
+    if (auth && at === 'DELETE me') {
+      await auth.remove(user.id)
+      return send({ user: null }, auth.signOutHeader())
+    }
+    send(await api(req.method, path, req, user))
   }
 
-  return createServer(async (req, res) => {
+  return async (req, res) => {
     try {
-      const { pathname } = new URL(req.url, 'http://localhost')
-      if (pathname.startsWith('/api/')) {
-        const body = await api(req.method, pathname.slice(5).split('/'), req)
-        res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(body))
-      } else if (vite) vite.middlewares(req, res)
-      else await serveStatic(decodeURIComponent(pathname), res)
+      await route(req, res)
     } catch (e) {
-      if (!(e instanceof HttpError)) console.error(e)
       const known = e instanceof HttpError
-      res.writeHead(known ? e.status : 500, { 'content-type': 'application/json' })
-      res.end(JSON.stringify({ error: known ? e.message : 'Something broke on the server. Check its log.' }))
+      if (!known) console.error(e)
+      res.writeHead(known ? e.status : 500, { 'content-type': 'application/json', 'cache-control': 'no-store' })
+      res.end(JSON.stringify({ error: known ? e.message : 'Something broke on the server. Try again in a moment.' }))
     }
-  })
+  }
+}
+
+/** Serves the built React app. Vercel does this itself, so only the local server needs it. */
+export const staticPage = (dist) => async (req, res, pathname) => {
+  const path = normalize(join(dist, pathname))
+  const target = path.startsWith(dist) && extname(path) ? path : join(dist, 'index.html')
+  try {
+    const body = await readFile(target)
+    res.writeHead(200, { 'content-type': TYPES[extname(target)] ?? 'application/octet-stream' }).end(body)
+  } catch {
+    res.writeHead(404, { 'content-type': 'text/plain' }).end('Not found. Run "npm run build" first.')
+  }
 }

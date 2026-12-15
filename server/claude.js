@@ -7,10 +7,10 @@ const SKILL = readFileSync(new URL('../skill/SKILL.md', import.meta.url), 'utf8'
 
 /** Returns ask(task, schema): sends one task to Claude and resolves the parsed JSON. */
 export function createAsk({ apiKey = process.env.ANTHROPIC_API_KEY, model = process.env.CLAUDE_MODEL || 'claude-sonnet-5-5' } = {}) {
-  const client = apiKey ? new Anthropic({ apiKey, timeout: 90_000 }) : null
+  const client = apiKey ? new Anthropic({ apiKey, timeout: 50_000, maxRetries: 1 }) : null
 
   return async function ask(task, schema) {
-    if (!client) throw new HttpError(503, 'No API key. Add ANTHROPIC_API_KEY to .env and restart the server.')
+    if (!client) throw new HttpError(503, 'No API key. Set ANTHROPIC_API_KEY, then restart.')
     let res
     try {
       res = await client.messages.create({
@@ -18,11 +18,11 @@ export function createAsk({ apiKey = process.env.ANTHROPIC_API_KEY, model = proc
         max_tokens: 8000,
         system: `${SKILL}\n\n=====\n${RULES}`,
         messages: [{ role: 'user', content: task }],
-        output_config: { format: { type: 'json_schema', schema } },
+        output_config: { effort: 'medium', format: { type: 'json_schema', schema } },
       })
     } catch (e) {
       console.error('Claude request failed:', e.status ?? '', e.message)
-      if (e.status === 401) throw new HttpError(502, 'Anthropic rejected the API key. Check ANTHROPIC_API_KEY in .env.')
+      if (e.status === 401) throw new HttpError(502, 'Anthropic rejected the API key. Check ANTHROPIC_API_KEY.')
       if (e.status === 429) throw new HttpError(429, 'The Anthropic rate limit was hit. Wait a little, then try again.')
       throw new HttpError(502, 'Claude could not be reached. Try again, and check the server log if it keeps failing.')
     }

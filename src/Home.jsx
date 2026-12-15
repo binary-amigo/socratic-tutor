@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import Account, { signIn, takeDraft } from './Account.jsx'
 import { ArrowUp, ClipboardPaste, LoaderCircle, MoreHorizontal, Plus, Trash2 } from 'lucide-react'
 import { motion } from 'motion/react'
 import { toast } from 'sonner'
@@ -17,8 +18,10 @@ const GOALS = [
   ['5', 'Teach it'],
 ]
 
-export default function Home({ onOpen }) {
+export default function Home({ me, problem, onOpen, onSignedOut }) {
   const [resuming, setResuming] = useState(false)
+  const allowed = Boolean(me && (!me.login || me.user))
+  const signedOut = Boolean(me?.login && !me.user)
   return (
     <div className="relative min-h-dvh overflow-x-clip">
       <Rings />
@@ -30,14 +33,24 @@ export default function Home({ onOpen }) {
             </LevelRing>
             Socratic tutor
           </span>
-          <Button variant="ghost" size="sm" onClick={() => setResuming(true)}>
-            <ClipboardPaste />
-            Resume
-          </Button>
+          <div className="flex items-center gap-1">
+            {allowed && (
+              <Button variant="ghost" size="sm" onClick={() => setResuming(true)}>
+                <ClipboardPaste />
+                Resume
+              </Button>
+            )}
+            {me?.login && <Account me={me} onSignedOut={onSignedOut} />}
+          </div>
         </header>
         <main>
-          <Start onOpen={onOpen} />
-          <Courses onOpen={onOpen} />
+          {problem && (
+            <p role="alert" className="mx-auto mt-4 max-w-2xl rounded-2xl bg-miss-soft px-4 py-3 text-miss">
+              {problem}
+            </p>
+          )}
+          <Start signedOut={signedOut} onOpen={onOpen} />
+          {allowed && <Courses onOpen={onOpen} />}
         </main>
         <footer className="mt-auto py-10 text-sm text-muted">
           Runs the{' '}
@@ -45,6 +58,7 @@ export default function Home({ onOpen }) {
             socratic-tutor skill
           </a>{' '}
           that Jane Street published under the MIT license. This app is independent and not made by Jane Street.
+          {me?.login && ' Signing in saves your name, email and courses. What you type is sent to Claude, made by Anthropic, to run your lessons.'}
         </footer>
       </div>
       <Resume open={resuming} onOpenChange={setResuming} onOpen={onOpen} />
@@ -86,8 +100,8 @@ function Rings() {
   )
 }
 
-function Start({ onOpen }) {
-  const [topic, setTopic] = useState('')
+function Start({ signedOut, onOpen }) {
+  const [topic, setTopic] = useState(takeDraft)
   const [known, setKnown] = useState('')
   const [showKnown, setShowKnown] = useState(false)
   const [target, setTarget] = useState('4')
@@ -115,7 +129,9 @@ function Start({ onOpen }) {
         className="mt-9 w-full rounded-[28px] border bg-card p-3 text-left shadow-float transition-colors focus-within:border-grow"
         onSubmit={(e) => {
           e.preventDefault()
-          if (topic.trim()) begin(false)
+          if (!topic.trim()) return
+          if (signedOut) signIn(topic)
+          else begin(false)
         }}
       >
         <input
@@ -159,6 +175,7 @@ function Start({ onOpen }) {
         </div>
       </form>
       <div role="status" className="w-full">
+        {signedOut && <p className="mt-4 text-[15px] text-muted">You’ll sign in with Google first. It’s free, and it keeps your courses.</p>}
         {busy && <p className="mt-4 text-muted">Planning your course…</p>}
         {error && <p className="mt-4 rounded-2xl bg-miss-soft px-4 py-3 text-miss">{error}</p>}
       </div>

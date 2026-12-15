@@ -90,10 +90,10 @@ export async function resumeCourse(ask, text) {
   if (!skills.length) throw new HttpError(422, 'No skills with levels found in that text. Paste the whole block.')
   const course = makeCourse({
     title: (saved.topic || 'Resumed course').slice(0, 60),
-    topic: saved.topic || 'Resumed course',
+    topic: (saved.topic || 'Resumed course').slice(0, 300),
     target: saved.target === 5 ? 5 : 4,
     skills: skills.map(makeSkill),
-    misconceptions: saved.misconceptions.slice(-20),
+    misconceptions: saved.misconceptions.slice(-20).map((m) => m.slice(0, 200)),
   })
   const at = skills.findIndex((s) => s.name === saved.focus)
   course.focus = Math.max(0, at)

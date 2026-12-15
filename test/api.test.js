@@ -1,16 +1,17 @@
 import assert from 'node:assert/strict'
+import { createServer } from 'node:http'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, before, test } from 'node:test'
-import { createApp } from '../server/app.js'
+import { createHandler } from '../server/app.js'
 import { createStore } from '../server/store.js'
 import { fakeAsk } from './fake.js'
 
 let dir, server, base
 before(async () => {
   dir = await mkdtemp(join(tmpdir(), 'tutor-'))
-  server = createApp({ ask: fakeAsk(), store: createStore(dir), dist: dir })
+  server = createServer(createHandler({ ask: fakeAsk(), storeFor: () => createStore(dir) }))
   await new Promise((r) => server.listen(0, '127.0.0.1', r))
   base = `http://127.0.0.1:${server.address().port}/api/`
 })

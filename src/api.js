@@ -9,7 +9,7 @@ async function request(method, path, body, signal) {
     })
   } catch (e) {
     if (e.name === 'AbortError') throw e
-    throw new Error('Can’t reach the server. Check that it’s running, then try again.')
+    throw new Error('Can’t reach the server. Check your connection, then try again.')
   }
   const data = await res.json().catch(() => null)
   if (!res.ok) throw new Error(data?.error ?? 'Something went wrong. Try again.')
@@ -17,6 +17,9 @@ async function request(method, path, body, signal) {
 }
 
 export const api = {
+  me: () => request('GET', 'me'),
+  signOut: () => request('POST', 'auth/logout', {}),
+  deleteAccount: () => request('DELETE', 'me'),
   list: (signal) => request('GET', 'courses', null, signal),
   open: (id) => request('GET', `courses/${id}`),
   start: (body) => request('POST', 'courses', body),
