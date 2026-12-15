@@ -35,7 +35,8 @@ Claude grades each answer, but `server/levels.js` decides what happens to your l
 | `server/levels.js` | Level and review rules |
 | `server/claude.js` | The Claude API call |
 | `server/app.js` | HTTP API and static files |
-| `src/` | The React app |
+| `src/` | The React app: Tailwind CSS, Radix UI, Motion and Lucide icons |
+| `src/components/ui/` | Buttons, dialogs, menus and other shared controls |
 | `data/` | Your courses, one JSON file each. Not committed. |
 
 The server has no login, so it only accepts connections from your own computer. Add authentication before you host it anywhere.

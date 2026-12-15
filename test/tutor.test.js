@@ -27,7 +27,6 @@ test('a one-off question does not start a course', async () => {
 test('the diagnostic hides verdicts until it ends', async () => {
   const ask = fakeAsk()
   const c = await act(ask, await startCourse(ask, { topic: 'Go' }), { type: 'answer', text: 'wrong' })
-  assert.equal(c.feedback.result, null)
   assert.equal(view(c).history[0].result, null)
 })
 
@@ -66,7 +65,8 @@ test('a surprise review is hidden, then costs a level when failed', async () => 
   assert.ok(c.pending.review, 'asking for clarification keeps the review going')
   c = await act(ask, c, { type: 'answer', text: 'wrong' })
   assert.equal(c.skills[skill].level, before - 1)
-  assert.equal(c.feedback.reviewed, skill)
+  assert.equal(c.log.at(-1).reviewed, true)
+  assert.deepEqual(c.log.at(-1).changes, [{ skill, from: before, to: before - 1 }])
 })
 
 test('missing a final question sends that skill back to teaching', async () => {

@@ -1,4 +1,3 @@
-import { randomUUID } from 'node:crypto'
 import { HttpError } from './errors.js'
 import { applyCheck, clamp, newEvidence, percent, reviewDue, unfinished } from './levels.js'
 import { DIAGNOSTIC, PLAN, QUICK, RESUME, TURN } from './schemas.js'
@@ -25,7 +24,7 @@ const makeSkill = (s) => ({
 })
 
 const makeCourse = (fields) => ({
-  id: randomUUID(),
+  id: crypto.randomUUID(),
   known: '',
   difficulty: 0,
   asked: 0,
@@ -36,7 +35,7 @@ const makeCourse = (fields) => ({
   told: false,
   finals: [],
   why: '',
-  feedback: null,
+  intro: '', // what Claude says before a question that follows no answer
   pending: null,
   previous: null,
   ...fields,
@@ -50,7 +49,7 @@ function context(course) {
     difficulty: ['much easier', 'easier', 'normal', 'harder', 'much harder'][course.difficulty + 2],
     skills: course.skills.map((s, i) => ({ i, name: s.name, about: s.about, level: s.level })),
     misconceptions: course.misconceptions.slice(-8),
-    recent: course.log.slice(-10),
+    recent: course.log.slice(-10).map(({ question, answer, skill, result, say }) => ({ question, answer, skill, result, say })),
   })}\n\n`
 }
 
@@ -110,20 +109,23 @@ function settle(course) {
   return course
 }
 
-/** Files Claude's reply: the log entry, the feedback and any misconception. Returns the check, if it graded one. */
+/** Files Claude's reply to an answer. Returns the check, if it graded one. */
 function record(course, reply, answer) {
-  const { pending } = course
-  const check = answer != null ? reply.check : null
-  if (answer != null) course.log.push({ question: pending.question, answer, skill: pending.skill, result: check?.result ?? null, say: reply.say })
-  if (check && reply.misconception && !course.misconceptions.includes(reply.misconception)) course.misconceptions.push(reply.misconception)
-  course.log = course.log.slice(-60)
-  course.misconceptions = course.misconceptions.slice(-20)
-  course.feedback = {
-    say: reply.say,
+  const { pending, misconceptions } = course
+  const { check, say, misconception } = reply
+  course.log.push({
+    question: pending.question,
+    answer,
+    skill: pending.skill,
     result: check?.result ?? null,
+    say,
     changes: [],
-    reviewed: check && pending.review ? pending.skill : null,
-  }
+    reviewed: Boolean(check && pending.review),
+  })
+  if (check && misconception && !misconceptions.includes(misconception)) misconceptions.push(misconception)
+  course.log = course.log.slice(-60)
+  course.misconceptions = misconceptions.slice(-20)
+  course.intro = ''
   return check
 }
 
@@ -161,7 +163,6 @@ When not done: question probes a different skill, a step harder than the last if
     if (record(course, reply, answer)) course.asked = count
     course.pending = { question: reply.question, skill: clamp(reply.skill, 0, course.skills.length - 1), review: false }
   }
-  course.feedback.result = null // the diagnostic never reveals verdicts
 }
 
 async function answerTeaching(ask, course, answer) {
@@ -186,7 +187,7 @@ async function answerTeaching(ask, course, answer) {
   }
   const change = applyCheck(skill, check, { review: pending.review, told: course.told })
   skill.seen = course.turn
-  if (change) course.feedback.changes.push({ skill: pending.skill, ...change })
+  if (change) course.log.at(-1).changes.push({ skill: pending.skill, ...change })
   const passed = check.result === 'pass'
   course.told = explain && !passed
   if (course.told) skill.fails = 0
@@ -227,10 +228,10 @@ async function answerFinal(ask, course, answer) {
     const from = s.level
     s.level = course.target - 1
     s.evidence = newEvidence()
-    course.feedback.changes.push({ skill: i, from, to: s.level })
+    course.log.at(-1).changes.push({ skill: i, from, to: s.level })
   })
   settle(course)
-  if (course.phase === 'ready') course.feedback.say += ' The combined problem did not hold up yet, so the assessment needs another run.'
+  if (course.phase === 'ready') course.log.at(-1).say += ' The combined problem did not hold up yet, so the assessment needs another run.'
 }
 
 async function begin(ask, course, skill) {
@@ -239,7 +240,7 @@ async function begin(ask, course, skill) {
     `${context(course)}Phase: teaching. Start work on ${named(course, skill)}. Ask an opening question pitched just above their level. Use say only for new material they could not derive. check is null.`,
     TURN,
   )
-  record(course, reply, null)
+  course.intro = reply.say
   course.phase = 'teach'
   course.told = false
   course.pending = { question: need(reply.question), skill, review: false }
@@ -250,7 +251,7 @@ async function startFinal(ask, course) {
   course.phase = 'final'
   course.asked = 0
   course.finals = []
-  course.feedback = null
+  course.intro = ''
   course.pending = { question: need(reply.question), skill: 0, review: false }
 }
 
@@ -262,7 +263,7 @@ async function adjust(ask, course, direction) {
     TURN,
   )
   course.pending.question = need(reply.question)
-  course.feedback = null
+  course.intro = ''
 }
 
 async function tell(ask, course) {
@@ -272,7 +273,7 @@ async function tell(ask, course) {
     TURN,
   )
   need(reply.question)
-  record(course, reply, 'Just tell me')
+  record(course, { ...reply, check: null }, 'Just tell me')
   course.skills[pending.skill].evidence.pass = 0
   course.told = true
   course.pending = { question: reply.question, skill: pending.skill, review: false }
@@ -302,7 +303,6 @@ export async function act(ask, current, { type, text, skill }) {
     await startFinal(ask, course)
   } else if (type === 'raise' && course.phase === 'done' && course.target === 4) {
     course.target = 5
-    course.feedback = null
     settle(course)
   } else {
     throw notNow()
@@ -319,7 +319,7 @@ export function view(course) {
     question: pending?.question ?? null,
     asking: pending ? (pending.review ? course.focus : pending.skill) : course.focus,
     canUndo: Boolean(previous),
-    history: log.map((l) => ({ ...l, result: course.phase === 'diagnostic' ? null : l.result })),
+    history: log.map((l) => ({ ...l, result: course.phase === 'diagnostic' ? null : l.result })), // the diagnostic hides verdicts
     map: skillMap(course),
     block: saveBlock(course),
   }
