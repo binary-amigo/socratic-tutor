@@ -138,7 +138,7 @@ test('deleting an account removes its courses and ends its session', async () =>
 test('the hosted app stays shut until every setting is there', () => {
   let status, body
   const res = { writeHead: (s) => (status = s), end: (b) => (body = b) }
-  createHosted({ ANTHROPIC_API_KEY: 'x', SESSION_SECRET: 'short' })({}, res)
+  createHosted({ ANTHROPIC_API_KEY: 'x' })({}, res)
   assert.equal(status, 503)
-  for (const name of ['DATABASE_URL', 'GOOGLE_CLIENT_ID', 'SESSION_SECRET', 'APP_URL']) assert.ok(body.includes(name))
+  for (const name of ['DATABASE_URL', 'GOOGLE_CLIENT_ID', 'GOOGLE_CLIENT_SECRET', 'APP_URL']) assert.ok(body.includes(name))
 })

@@ -50,9 +50,8 @@ The API answers nothing until all of these are set in the Vercel project, so it 
 
 1. **Database:** in the project's Storage tab, add Neon. It sets `DATABASE_URL`, and the tables are created on the first request.
 2. **Google sign-in:** in [Google Cloud](https://console.cloud.google.com/auth/clients), create an OAuth client of type "Web application". Its redirect URI is your address plus `/api/auth/callback`. Set `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`.
-3. **Session secret:** set `SESSION_SECRET` to the output of `openssl rand -base64 32`.
-4. **Claude:** set `ANTHROPIC_API_KEY`. Set a monthly spend limit on that key's workspace too.
-5. Redeploy.
+3. **Claude:** set `ANTHROPIC_API_KEY`. Set a monthly spend limit on that key's workspace too.
+4. Redeploy.
 
 | Optional setting | Default | What it does |
 | --- | --- | --- |
