@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { KeyRound, LogOut, Trash2 } from 'lucide-react'
 import { toast } from 'sonner'
-import { api, ownKey } from './api.js'
+import { api, ownKey, ownModel } from './api.js'
 import { Button } from './components/ui/button.jsx'
 import { Dialog } from './components/ui/dialog.jsx'
 import { Menu, MenuItem } from './components/ui/menu.jsx'
@@ -53,6 +53,7 @@ export default function Account({ me, onSignedOut }) {
     run(async () => {
       await job()
       ownKey.set('') // a shared computer shouldn't keep the last person's key
+      ownModel.set('')
       setHasKey(false)
       setDeleting(false)
       onSignedOut()
@@ -109,66 +110,96 @@ export default function Account({ me, onSignedOut }) {
   )
 }
 
-const KEY_SHAPE = /^sk-ant-[A-Za-z0-9_-]{20,300}$/
+const KEY_SHAPES = { anthropic: /^sk-ant-[A-Za-z0-9_-]{20,300}$/, openrouter: /^sk-or-[A-Za-z0-9_-]{20,300}$/ }
+const MODEL_SHAPE = /^[A-Za-z0-9._-]+\/[A-Za-z0-9._:-]+$/
+const providerOf = (key) => Object.keys(KEY_SHAPES).find((p) => KEY_SHAPES[p].test(key)) ?? null
 
-/** Lets a learner paste their own Anthropic key, so their questions run on it with no daily limit. */
+/** Lets a learner paste their own Anthropic or OpenRouter key, so their questions run on it with no daily limit. */
 function OwnKey({ open, onOpenChange, hasKey, onChange }) {
   const [draft, setDraft] = useState('')
+  const [model, setModel] = useState(() => ownModel.get())
   const [problem, setProblem] = useState('')
+  const savedProvider = providerOf(ownKey.get())
+  const provider = draft.trim() ? providerOf(draft.trim()) : savedProvider
   const close = () => {
     setDraft('')
+    setModel(ownModel.get())
     setProblem('')
     onOpenChange(false)
   }
   const save = (e) => {
     e.preventDefault()
-    const key = draft.trim()
-    if (!KEY_SHAPE.test(key)) return setProblem('That doesn’t look like an Anthropic API key. They start with sk-ant-.')
+    const key = draft.trim() || ownKey.get()
+    const chosen = model.trim()
+    if (!providerOf(key)) return setProblem('That doesn’t look like an API key. Anthropic keys start with sk-ant-, OpenRouter keys with sk-or-.')
+    if (providerOf(key) === 'openrouter' && chosen && !MODEL_SHAPE.test(chosen))
+      return setProblem('That model name doesn’t look right. Copy it from openrouter.ai/models. It looks like maker/model-name.')
     ownKey.set(key)
+    ownModel.set(providerOf(key) === 'openrouter' ? chosen : '')
     onChange(true)
     close()
     toast('Your API key is saved in this browser')
   }
   const remove = () => {
     ownKey.set('')
+    ownModel.set('')
     onChange(false)
     close()
     toast('Your API key is removed. You’re back on the free questions.')
   }
+  const field = 'h-11 w-full rounded-2xl bg-canvas px-3 font-mono text-base outline-none placeholder:text-muted'
   return (
     <Dialog
       open={open}
       onOpenChange={(o) => (o ? onOpenChange(true) : close())}
       title={hasKey ? 'Your API key' : 'Use your own API key'}
-      description="Your questions run on your key, with no daily limit, and Anthropic bills your account. The key stays in this browser. It goes to our server with each request, is used for that request only, and is never saved there."
+      description="Use an Anthropic key for Claude, or an OpenRouter key for Claude or open models like Llama, Qwen and DeepSeek. Your questions run on your key, with no daily limit, and you’re billed by that service. The key stays in this browser. It goes to our server with each request, is used for that request only, and is never saved there."
     >
-      <form onSubmit={save} className="mt-5">
+      <form onSubmit={save} className="mt-5 flex flex-col gap-3">
         <input
           type="password"
-          aria-label="Anthropic API key"
+          aria-label="API key"
           autoComplete="off"
           spellCheck={false}
-          placeholder={hasKey ? 'Paste a new key to replace yours' : 'sk-ant-…'}
+          placeholder={hasKey ? `Paste a new key to replace your ${savedProvider === 'openrouter' ? 'OpenRouter' : 'Anthropic'} key` : 'sk-ant-… or sk-or-…'}
           value={draft}
           onChange={(e) => {
             setDraft(e.target.value)
             setProblem('')
           }}
-          className="h-11 w-full rounded-2xl bg-canvas px-3 font-mono text-base outline-none placeholder:text-muted"
+          className={field}
         />
+        {provider === 'openrouter' && (
+          <input
+            aria-label="OpenRouter model"
+            autoComplete="off"
+            spellCheck={false}
+            placeholder="Model, such as maker/model-name. Blank uses the site’s model."
+            value={model}
+            onChange={(e) => {
+              setModel(e.target.value)
+              setProblem('')
+            }}
+            className={field}
+          />
+        )}
         {problem && (
-          <p role="alert" className="mt-2 text-sm text-miss">
+          <p role="alert" className="text-sm text-miss">
             {problem}
           </p>
         )}
-        <p className="mt-2 text-sm text-muted">
-          Create one at{' '}
+        <p className="text-sm text-muted">
+          Get a key at{' '}
           <a className="underline underline-offset-4" href="https://platform.claude.com" target="_blank" rel="noreferrer">
             platform.claude.com
+          </a>{' '}
+          or{' '}
+          <a className="underline underline-offset-4" href="https://openrouter.ai/keys" target="_blank" rel="noreferrer">
+            openrouter.ai
           </a>
-          . Setting a spend limit there is a good idea.
+          . Pick an OpenRouter model that supports structured outputs. Setting a spend limit is a good idea.
         </p>
-        <div className="mt-6 flex justify-end gap-2">
+        <div className="mt-3 flex justify-end gap-2">
           {hasKey && (
             <Button type="button" variant="outline" className="mr-auto text-miss" onClick={remove}>
               Remove key
@@ -177,8 +208,8 @@ function OwnKey({ open, onOpenChange, hasKey, onChange }) {
           <Button type="button" variant="outline" onClick={close}>
             Cancel
           </Button>
-          <Button type="submit" disabled={!draft.trim()}>
-            Save key
+          <Button type="submit" disabled={!draft.trim() && !(hasKey && savedProvider === 'openrouter')}>
+            Save
           </Button>
         </div>
       </form>

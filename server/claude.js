@@ -5,8 +5,8 @@ import { RULES } from './rules.js'
 
 const SKILL = readFileSync(new URL('../skill/SKILL.md', import.meta.url), 'utf8')
 
-/** What an API key a person pastes in looks like. Anything else is turned away before it reaches Anthropic. */
-export const OWN_KEY = /^sk-ant-[A-Za-z0-9_-]{20,300}$/
+/** The system prompt every model gets: the Socratic skill, then the app's rules. */
+export const SYSTEM = `${SKILL}\n\n=====\n${RULES}`
 
 /**
  * Returns ask(task, schema): sends one task to Claude and resolves the parsed JSON.
@@ -22,7 +22,7 @@ export function createAsk({ apiKey = process.env.ANTHROPIC_API_KEY, model = proc
       res = await client.messages.create({
         model,
         max_tokens: 8000,
-        system: `${SKILL}\n\n=====\n${RULES}`,
+        system: SYSTEM,
         messages: [{ role: 'user', content: task }],
         output_config: { effort: 'medium', format: { type: 'json_schema', schema } },
       })

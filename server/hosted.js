@@ -2,16 +2,20 @@ import { createHmac } from 'node:crypto'
 import pg from 'pg'
 import { createHandler } from './app.js'
 import { createAuth } from './auth.js'
-import { createAsk } from './claude.js'
 import { createDatabase } from './database.js'
+import { ownAsk, siteAsk } from './providers.js'
 
-const REQUIRED = ['ANTHROPIC_API_KEY', 'DATABASE_URL', 'GOOGLE_CLIENT_ID', 'GOOGLE_CLIENT_SECRET']
+const REQUIRED = ['DATABASE_URL', 'GOOGLE_CLIENT_ID', 'GOOGLE_CLIENT_SECRET']
 const number = (value, fallback) => (Number(value) > 0 ? Math.floor(Number(value)) : fallback)
 
 /** The hosted app. It answers nothing until every setting is there, so it can never run without login or limits. */
 export function createHosted(env) {
   const baseUrl = env.APP_URL || (env.VERCEL_PROJECT_PRODUCTION_URL && `https://${env.VERCEL_PROJECT_PRODUCTION_URL}`)
-  const missing = [...REQUIRED.filter((key) => !env[key]), ...(baseUrl ? [] : ['APP_URL'])]
+  const missing = [
+    ...(env.ANTHROPIC_API_KEY || env.OPENROUTER_API_KEY ? [] : ['ANTHROPIC_API_KEY or OPENROUTER_API_KEY']),
+    ...REQUIRED.filter((key) => !env[key]),
+    ...(baseUrl ? [] : ['APP_URL']),
+  ]
   if (missing.length) {
     return (req, res) => {
       res.writeHead(503, { 'content-type': 'application/json', 'cache-control': 'no-store' })
@@ -23,8 +27,8 @@ export function createHosted(env) {
   pool.on('error', (e) => console.error('Idle database connection dropped:', e.message))
   const db = createDatabase(pool)
   return createHandler({
-    ask: createAsk({ apiKey: env.ANTHROPIC_API_KEY, model: env.CLAUDE_MODEL || undefined }),
-    askWith: (key) => createAsk({ apiKey: key, model: env.CLAUDE_MODEL || undefined, own: true }),
+    ask: siteAsk(env, baseUrl),
+    askWith: ownAsk(env, baseUrl),
     storeFor: (user) => db.courses(user.id),
     auth: createAuth({
       clientId: env.GOOGLE_CLIENT_ID,

@@ -2,7 +2,7 @@
 import { createServer } from 'node:http'
 import { fileURLToPath } from 'node:url'
 import { createHandler, staticPage } from './app.js'
-import { createAsk } from './claude.js'
+import { siteAsk } from './providers.js'
 import { createStore } from './store.js'
 
 const path = (p) => fileURLToPath(new URL(p, import.meta.url))
@@ -12,10 +12,11 @@ const vite = process.argv.includes('--dev')
   ? await (await import('vite')).createServer({ root: path('..'), server: { middlewareMode: true } })
   : null
 
-if (!process.env.ANTHROPIC_API_KEY) console.warn('ANTHROPIC_API_KEY is not set. Copy .env.example to .env and add your key.')
+if (!process.env.ANTHROPIC_API_KEY && !process.env.OPENROUTER_API_KEY)
+  console.warn('No API key. Copy .env.example to .env and add ANTHROPIC_API_KEY or OPENROUTER_API_KEY.')
 
 const handler = createHandler({
-  ask: createAsk(),
+  ask: siteAsk(process.env),
   storeFor: () => store,
   page: vite ? (req, res) => vite.middlewares(req, res) : staticPage(path('../dist')),
 })

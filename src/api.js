@@ -1,30 +1,35 @@
-const OWN_KEY = 'anthropic-api-key'
-
-/** The learner's own Anthropic key. It stays in this browser and goes with each request; the server never saves it. */
-export const ownKey = {
+const stored = (name) => ({
   get() {
     try {
-      return localStorage.getItem(OWN_KEY) ?? ''
+      return localStorage.getItem(name) ?? ''
     } catch {
       return ''
     }
   },
-  set(key) {
+  set(value) {
     try {
-      if (key) localStorage.setItem(OWN_KEY, key)
-      else localStorage.removeItem(OWN_KEY)
+      if (value) localStorage.setItem(name, value)
+      else localStorage.removeItem(name)
     } catch {}
   },
-}
+})
+
+/**
+ * The learner's own Anthropic or OpenRouter key, and with OpenRouter the model they picked.
+ * Both stay in this browser and go with each request; the server never saves them.
+ */
+export const ownKey = stored('own-api-key')
+export const ownModel = stored('own-model')
 
 async function request(method, path, body, signal) {
   const key = ownKey.get()
+  const model = key && ownModel.get()
   let res
   try {
     res = await fetch(`/api/${path}`, {
       method,
       signal,
-      headers: { ...(body && { 'content-type': 'application/json' }), ...(key && { 'x-anthropic-key': key }) },
+      headers: { ...(body && { 'content-type': 'application/json' }), ...(key && { 'x-own-key': key }), ...(model && { 'x-own-model': model }) },
       body: body ? JSON.stringify(body) : undefined,
     })
   } catch (e) {

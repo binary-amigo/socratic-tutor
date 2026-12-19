@@ -1,13 +1,13 @@
 import { readFile } from 'node:fs/promises'
 import { extname, join, normalize } from 'node:path'
 import { mustSignIn } from './auth.js'
-import { OWN_KEY } from './claude.js'
 import { HttpError } from './errors.js'
 import { act, quickAnswer, resumeCourse, startCourse, summary, view } from './tutor.js'
 
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.woff2': 'font/woff2' }
 const MAX_BODY = 100_000
-const OWN_KEY_HEADER = 'x-anthropic-key'
+const OWN_KEY_HEADER = 'x-own-key'
+const OWN_MODEL_HEADER = 'x-own-model'
 
 async function readBody(req) {
   // Requiring JSON also stops other websites posting to this server from a browser.
@@ -48,19 +48,12 @@ export function createHandler({ ask, askWith, storeFor, auth, limits, page }) {
   const busy = new Set()
 
   /**
-   * A learner can bring their own Anthropic key. It arrives with each request, is used for that request only,
-   * and is never saved or logged. Requests on their own key don't count towards the free questions.
+   * A learner can bring their own Anthropic or OpenRouter key (and, with OpenRouter, a model). It arrives with each
+   * request, is used for that request only, and is never saved or logged. It doesn't count towards the free questions.
    */
-  function ownKey(req) {
-    const key = req.headers[OWN_KEY_HEADER]
-    if (!key || !askWith) return null
-    if (!OWN_KEY.test(key)) throw new HttpError(400, 'That doesn’t look like an Anthropic API key. They start with sk-ant-.')
-    return key
-  }
-
   const askAs = (user, req) => {
-    const key = ownKey(req)
-    if (key) return askWith(key)
+    const key = askWith && req.headers[OWN_KEY_HEADER]
+    if (key) return askWith(key, req.headers[OWN_MODEL_HEADER] || '')
     return limits
       ? async (task, schema) => {
           await limits.spend(user.id)

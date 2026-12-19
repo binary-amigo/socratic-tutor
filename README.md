@@ -50,21 +50,24 @@ The API answers nothing until all of these are set in the Vercel project, so it 
 
 1. **Database:** in the project's Storage tab, add Neon. It sets `DATABASE_URL`, and the tables are created on the first request.
 2. **Google sign-in:** in [Google Cloud](https://console.cloud.google.com/auth/clients), create an OAuth client of type "Web application". Its redirect URI is your address plus `/api/auth/callback`. Set `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`.
-3. **Claude:** set `ANTHROPIC_API_KEY`. Set a monthly spend limit on that key's workspace too.
+3. **Model:** set `ANTHROPIC_API_KEY` for Claude, or `OPENROUTER_API_KEY` for Claude or open models through OpenRouter (it wins if both are set). Set a spend limit on that account too.
 4. Redeploy.
 
 | Optional setting | Default | What it does |
 | --- | --- | --- |
 | `DAILY_LIMIT` | 50 | Claude requests a day for each person |
 | `SITE_DAILY_LIMIT` | 500 | Claude requests a day for everyone together |
-| `CLAUDE_MODEL` | `claude-sonnet-5-5` | The model that teaches and grades |
+| `CLAUDE_MODEL` | `claude-sonnet-5-5` | The model that teaches and grades, with `ANTHROPIC_API_KEY` |
+| `OPENROUTER_MODEL` | `openrouter/free` | The model, with `OPENROUTER_API_KEY`. Any slug from openrouter.ai/models that supports structured outputs. `openrouter/free` picks a free one, but free models are rate-limited, may log prompts, and teach less well than Claude |
 | `APP_URL` | The Vercel production address | Your own domain, such as `https://example.com` |
 
 ### Free questions and own API keys
 
-Everyone who signs in gets `DAILY_LIMIT` free questions a day on your key. After that, or any time, they can paste their own Anthropic API key under **Use your own API key** in the account menu. Their questions then run on their key, with no daily limit, and don't count against yours.
+Everyone who signs in gets `DAILY_LIMIT` free questions a day on your key. After that, or any time, they can paste their own key under **Use your own API key** in the account menu: an Anthropic key (`sk-ant-…`) runs Claude, and an OpenRouter key (`sk-or-…`) runs the model they type in, or `OPENROUTER_MODEL` if they leave it blank. Their questions then run on their key, with no daily limit, and don't count against yours.
 
-Their key stays in their browser. It's sent with each request in the `x-anthropic-key` header, used for that one request, and never saved or logged on the server. Signing out removes it from the browser.
+Their key stays in their browser. It's sent with each request in the `x-own-key` header (and the model in `x-own-model`), used for that one request, and never saved or logged on the server. Signing out removes both from the browser.
+
+The Socratic skill was written for Claude. Smaller open models sometimes give the answer away instead of asking, or grade loosely, so try a model before making it the default.
 
 Sign-in works on the production address only. Preview deployments send people there.
 

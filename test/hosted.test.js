@@ -6,6 +6,7 @@ import { createHandler } from '../server/app.js'
 import { createAuth, createSigner } from '../server/auth.js'
 import { createDatabase } from '../server/database.js'
 import { createHosted } from '../server/hosted.js'
+import { ownAsk } from '../server/providers.js'
 import { fakeAsk } from './fake.js'
 
 const secret = 'a'.repeat(32)
@@ -13,6 +14,7 @@ let pg, server, base, db, claims
 let failNext = false
 const ownKeysUsed = []
 const KEY = `sk-ant-api03-${'k'.repeat(40)}`
+const OR_KEY = `sk-or-v1-${'a'.repeat(64)}`
 
 before(async () => {
   pg = new PGlite()
@@ -33,8 +35,9 @@ before(async () => {
         if (failNext) throw ((failNext = false), new Error('Claude is down'))
         return fake(...args)
       },
-      askWith: (key) => {
-        ownKeysUsed.push(key)
+      askWith: (key, model) => {
+        ownAsk({})(key, model) // the real checks on what was pasted in
+        ownKeysUsed.push([key, model])
         return fake
       },
       storeFor: (user) => db.courses(user.id),
@@ -69,8 +72,8 @@ async function signIn(id, change = {}, changeState = (s) => s) {
   return { to: back.headers.get('location'), cookie: back.headers.getSetCookie().find((c) => c.startsWith('session='))?.split(';')[0] }
 }
 
-async function call(cookie, method, path, body, key) {
-  const headers = { ...(cookie && { cookie }), ...(body && { 'content-type': 'application/json' }), ...(key && { 'x-anthropic-key': key }) }
+async function call(cookie, method, path, body, key, model) {
+  const headers = { ...(cookie && { cookie }), ...(body && { 'content-type': 'application/json' }), ...(key && { 'x-own-key': key }), ...(model && { 'x-own-model': model }) }
   const res = await fetch(`${base}/api/${path}`, { method, headers, body: body && JSON.stringify(body) })
   return { status: res.status, data: await res.json() }
 }
@@ -142,10 +145,14 @@ test('your own API key skips the daily limit, and a bad one is turned away', asy
   for (let i = 0; i < 5; i++) assert.equal((await call(eve, 'POST', 'quick', { topic: 'x' }, KEY)).status, 200)
   assert.equal((await call(eve, 'POST', 'courses', { topic: 'Go' }, KEY)).status, 200)
   assert.equal((await call(eve, 'GET', 'me')).data.used, before)
-  assert.deepEqual(new Set(ownKeysUsed), new Set([KEY]))
+  assert.ok(ownKeysUsed.every(([key]) => key === KEY))
   const bad = await call(eve, 'POST', 'quick', { topic: 'x' }, 'not-a-key')
   assert.equal(bad.status, 400)
-  assert.match(bad.data.error, /sk-ant-/)
+  assert.match(bad.data.error, /sk-ant-.*sk-or-/)
+  // An OpenRouter key brings its own model along.
+  assert.equal((await call(eve, 'POST', 'quick', { topic: 'x' }, OR_KEY, 'some-maker/some-model:free')).status, 200)
+  assert.deepEqual(ownKeysUsed.at(-1), [OR_KEY, 'some-maker/some-model:free'])
+  assert.equal((await call(eve, 'POST', 'quick', { topic: 'x' }, OR_KEY, 'not a model')).status, 400)
   assert.equal((await call(null, 'POST', 'quick', { topic: 'x' }, KEY)).status, 401) // a key doesn't stand in for signing in
   await call(eve, 'DELETE', 'me')
 })
@@ -163,4 +170,6 @@ test('the hosted app stays shut until every setting is there', () => {
   createHosted({ ANTHROPIC_API_KEY: 'x' })({}, res)
   assert.equal(status, 503)
   for (const name of ['DATABASE_URL', 'GOOGLE_CLIENT_ID', 'GOOGLE_CLIENT_SECRET', 'APP_URL']) assert.ok(body.includes(name))
+  createHosted({ DATABASE_URL: 'x', GOOGLE_CLIENT_ID: 'x', GOOGLE_CLIENT_SECRET: 'x', APP_URL: 'https://x.example' })({}, res)
+  assert.ok(body.includes('ANTHROPIC_API_KEY or OPENROUTER_API_KEY'))
 })
