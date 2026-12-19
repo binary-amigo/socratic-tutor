@@ -4,7 +4,7 @@ import { mustSignIn } from './auth.js'
 import { HttpError } from './errors.js'
 import { act, quickAnswer, resumeCourse, startCourse, summary, view } from './tutor.js'
 
-const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.woff2': 'font/woff2' }
+const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.woff2': 'font/woff2', '.png': 'image/png' }
 const MAX_BODY = 100_000
 const OWN_KEY_HEADER = 'x-own-key'
 const OWN_MODEL_HEADER = 'x-own-model'
