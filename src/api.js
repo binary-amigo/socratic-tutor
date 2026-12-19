@@ -1,10 +1,30 @@
+const OWN_KEY = 'anthropic-api-key'
+
+/** The learner's own Anthropic key. It stays in this browser and goes with each request; the server never saves it. */
+export const ownKey = {
+  get() {
+    try {
+      return localStorage.getItem(OWN_KEY) ?? ''
+    } catch {
+      return ''
+    }
+  },
+  set(key) {
+    try {
+      if (key) localStorage.setItem(OWN_KEY, key)
+      else localStorage.removeItem(OWN_KEY)
+    } catch {}
+  },
+}
+
 async function request(method, path, body, signal) {
+  const key = ownKey.get()
   let res
   try {
     res = await fetch(`/api/${path}`, {
       method,
       signal,
-      headers: body ? { 'content-type': 'application/json' } : undefined,
+      headers: { ...(body && { 'content-type': 'application/json' }), ...(key && { 'x-anthropic-key': key }) },
       body: body ? JSON.stringify(body) : undefined,
     })
   } catch (e) {

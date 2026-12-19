@@ -24,6 +24,7 @@ export function createHosted(env) {
   const db = createDatabase(pool)
   return createHandler({
     ask: createAsk({ apiKey: env.ANTHROPIC_API_KEY, model: env.CLAUDE_MODEL || undefined }),
+    askWith: (key) => createAsk({ apiKey: key, model: env.CLAUDE_MODEL || undefined, own: true }),
     storeFor: (user) => db.courses(user.id),
     auth: createAuth({
       clientId: env.GOOGLE_CLIENT_ID,

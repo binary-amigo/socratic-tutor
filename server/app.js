@@ -1,11 +1,13 @@
 import { readFile } from 'node:fs/promises'
 import { extname, join, normalize } from 'node:path'
 import { mustSignIn } from './auth.js'
+import { OWN_KEY } from './claude.js'
 import { HttpError } from './errors.js'
 import { act, quickAnswer, resumeCourse, startCourse, summary, view } from './tutor.js'
 
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.woff2': 'font/woff2' }
 const MAX_BODY = 100_000
+const OWN_KEY_HEADER = 'x-anthropic-key'
 
 async function readBody(req) {
   // Requiring JSON also stops other websites posting to this server from a browser.
@@ -42,11 +44,24 @@ function text(value, label, max) {
  * The request handler, shared by the local server and Vercel.
  * auth and limits are for the hosted app; without them everything belongs to the one person at this computer.
  */
-export function createHandler({ ask, storeFor, auth, limits, page }) {
+export function createHandler({ ask, askWith, storeFor, auth, limits, page }) {
   const busy = new Set()
 
-  const askAs = (user) =>
-    limits
+  /**
+   * A learner can bring their own Anthropic key. It arrives with each request, is used for that request only,
+   * and is never saved or logged. Requests on their own key don't count towards the free questions.
+   */
+  function ownKey(req) {
+    const key = req.headers[OWN_KEY_HEADER]
+    if (!key || !askWith) return null
+    if (!OWN_KEY.test(key)) throw new HttpError(400, 'That doesn’t look like an Anthropic API key. They start with sk-ant-.')
+    return key
+  }
+
+  const askAs = (user, req) => {
+    const key = ownKey(req)
+    if (key) return askWith(key)
+    return limits
       ? async (task, schema) => {
           await limits.spend(user.id)
           try {
@@ -57,16 +72,17 @@ export function createHandler({ ask, storeFor, auth, limits, page }) {
           }
         }
       : ask
+  }
 
   async function me(user) {
     if (!auth) return { login: false }
     if (!user) return { login: true, user: null }
-    return { login: true, user: { name: user.name, email: user.email }, used: await limits.used(user.id), limit: limits.daily }
+    return { login: true, user: { name: user.name, email: user.email }, used: await limits.used(user.id), limit: limits.daily, ownKeys: Boolean(askWith) }
   }
 
   async function api(method, [resource, id, action], req, user) {
     const store = storeFor(user)
-    const ask = askAs(user)
+    const ask = askAs(user, req)
     if (resource === 'courses' && !id) {
       if (method === 'GET') return (await store.list()).map(summary)
       if (method === 'POST') {

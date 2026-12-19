@@ -103,10 +103,10 @@ export function createDatabase(pool, { setup = (sql) => pool.query(sql) } = {}) 
       daily,
       used: async (userId) => (await query(`select count from usage where user_id = $1 and day = ${TODAY}`, [userId]))[0]?.count ?? 0,
       async spend(userId) {
-        if (!(await count(userId, daily))) throw new HttpError(429, `That’s your ${daily} questions for today. You get more at midnight UTC.`)
+        if (!(await count(userId, daily))) throw new HttpError(429, `That’s your ${daily} free questions for today. You get more at midnight UTC, or add your own API key in the account menu to keep going.`)
         if (!(await count(SITE, site))) {
           await uncount(userId)
-          throw new HttpError(429, 'The site has reached its limit for today. It opens again at midnight UTC.')
+          throw new HttpError(429, 'The free questions are used up for today. They come back at midnight UTC, or add your own API key in the account menu to keep going.')
         }
       },
       giveBack: uncount, // the site's count stays, since a failed request may still have cost something

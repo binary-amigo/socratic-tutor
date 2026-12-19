@@ -60,6 +60,12 @@ The API answers nothing until all of these are set in the Vercel project, so it 
 | `CLAUDE_MODEL` | `claude-sonnet-5-5` | The model that teaches and grades |
 | `APP_URL` | The Vercel production address | Your own domain, such as `https://example.com` |
 
+### Free questions and own API keys
+
+Everyone who signs in gets `DAILY_LIMIT` free questions a day on your key. After that, or any time, they can paste their own Anthropic API key under **Use your own API key** in the account menu. Their questions then run on their key, with no daily limit, and don't count against yours.
+
+Their key stays in their browser. It's sent with each request in the `x-anthropic-key` header, used for that one request, and never saved or logged on the server. Signing out removes it from the browser.
+
 Sign-in works on the production address only. Preview deployments send people there.
 
 ## Credits

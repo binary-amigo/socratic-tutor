@@ -11,6 +11,8 @@ import { fakeAsk } from './fake.js'
 const secret = 'a'.repeat(32)
 let pg, server, base, db, claims
 let failNext = false
+const ownKeysUsed = []
+const KEY = `sk-ant-api03-${'k'.repeat(40)}`
 
 before(async () => {
   pg = new PGlite()
@@ -30,6 +32,10 @@ before(async () => {
       ask: async (...args) => {
         if (failNext) throw ((failNext = false), new Error('Claude is down'))
         return fake(...args)
+      },
+      askWith: (key) => {
+        ownKeysUsed.push(key)
+        return fake
       },
       storeFor: (user) => db.courses(user.id),
       auth: createAuth({ clientId: 'client', clientSecret: 'shh', secret, baseUrl: base, users: db.users, fetch: google }),
@@ -63,8 +69,8 @@ async function signIn(id, change = {}, changeState = (s) => s) {
   return { to: back.headers.get('location'), cookie: back.headers.getSetCookie().find((c) => c.startsWith('session='))?.split(';')[0] }
 }
 
-async function call(cookie, method, path, body) {
-  const headers = { ...(cookie && { cookie }), ...(body && { 'content-type': 'application/json' }) }
+async function call(cookie, method, path, body, key) {
+  const headers = { ...(cookie && { cookie }), ...(body && { 'content-type': 'application/json' }), ...(key && { 'x-anthropic-key': key }) }
   const res = await fetch(`${base}/api/${path}`, { method, headers, body: body && JSON.stringify(body) })
   return { status: res.status, data: await res.json() }
 }
@@ -126,6 +132,22 @@ test('the site limit stops everyone', async () => {
   for (let i = 0; i < 3; i++) statuses.push((await call(dee, 'POST', 'quick', { topic: 'x' })).status)
   assert.ok(statuses.includes(429))
   assert.equal((await pg.query("select count from usage where user_id = '*'")).rows[0].count, 8)
+})
+
+test('your own API key skips the daily limit, and a bad one is turned away', async () => {
+  const eve = (await signIn('eve')).cookie
+  // The site limit was used up by the test before, so only an own key gets through now.
+  assert.equal((await call(eve, 'POST', 'quick', { topic: 'x' })).status, 429)
+  const before = (await call(eve, 'GET', 'me')).data.used
+  for (let i = 0; i < 5; i++) assert.equal((await call(eve, 'POST', 'quick', { topic: 'x' }, KEY)).status, 200)
+  assert.equal((await call(eve, 'POST', 'courses', { topic: 'Go' }, KEY)).status, 200)
+  assert.equal((await call(eve, 'GET', 'me')).data.used, before)
+  assert.deepEqual(new Set(ownKeysUsed), new Set([KEY]))
+  const bad = await call(eve, 'POST', 'quick', { topic: 'x' }, 'not-a-key')
+  assert.equal(bad.status, 400)
+  assert.match(bad.data.error, /sk-ant-/)
+  assert.equal((await call(null, 'POST', 'quick', { topic: 'x' }, KEY)).status, 401) // a key doesn't stand in for signing in
+  await call(eve, 'DELETE', 'me')
 })
 
 test('deleting an account removes its courses and ends its session', async () => {
